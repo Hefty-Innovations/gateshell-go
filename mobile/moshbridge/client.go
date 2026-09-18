@@ -36,7 +36,13 @@ func Dial(host string, port int, key string) (*Client, error) {
 	}
 	conn, err := newRoamingUDPConn(remote)
 	if err != nil {
-		return nil, fmt.Errorf("mosh: opening UDP socket: %w", err)
+		// Names the address family. B24 was reported as "Mosh doesn't work over
+		// IPv6" against code that selects udp6 correctly, and no report so far has
+		// said whether the failure is at resolution, at bind, or later -- which is
+		// the difference between a client bug, a firewall, and a server that never
+		// started. A bare "opening UDP socket" cannot distinguish them.
+		return nil, fmt.Errorf("mosh: opening %s socket to %s: %w",
+			udpNetworkFor(remote), remote.String(), err)
 	}
 	rawKey, err := decodeKey(key)
 	if err != nil {
@@ -204,11 +210,19 @@ type roamingUDPConn struct {
 	lastReceived atomic.Int64
 }
 
-func newRoamingUDPConn(remote *net.UDPAddr) (*roamingUDPConn, error) {
-	network := "udp4"
-	localIP := net.IPv4zero
+// udpNetworkFor reports which family a remote address will use, so errors and logs
+// can say so. Shared with newRoamingUDPConn to keep one definition of the rule.
+func udpNetworkFor(remote *net.UDPAddr) string {
 	if remote.IP.To4() == nil {
-		network = "udp6"
+		return "udp6"
+	}
+	return "udp4"
+}
+
+func newRoamingUDPConn(remote *net.UDPAddr) (*roamingUDPConn, error) {
+	network := udpNetworkFor(remote)
+	localIP := net.IPv4zero
+	if network == "udp6" {
 		localIP = net.IPv6unspecified
 	}
 	conn, err := net.ListenUDP(network, &net.UDPAddr{IP: localIP, Port: 0})
