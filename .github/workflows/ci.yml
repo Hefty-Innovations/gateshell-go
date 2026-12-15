@@ -19,7 +19,11 @@ jobs:
           go-version: "1.26.x"
           check-latest: true
       - name: gofmt
-        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+        # third_party/ holds vendored upstream code kept byte-identical to its
+        # source apart from documented patches, so it is not reformatted.
+        run: |
+          files=$(gofmt -l $(git ls-files '*.go' | grep -v '^third_party/'))
+          test -z "$files" || (echo "$files" && exit 1)
       - name: build (default)
         run: go build ./...
       - name: vet (default)
