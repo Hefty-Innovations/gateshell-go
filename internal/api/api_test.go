@@ -22,7 +22,7 @@ func TestHealthzReportsVersion(t *testing.T) {
 	st := store.NewMemoryStore(10)
 	srv := NewServer(st, "token", "test-server", "v0.1.1", nil, nil, nil, nil, nil, nil, nil, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequest(http.MethodGet, testBaseURL+"/healthz", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 
@@ -52,7 +52,7 @@ func TestHealthzIsUnauthenticated(t *testing.T) {
 	st := store.NewMemoryStore(10)
 	srv := NewServer(st, "token", "test-server", "dev", nil, nil, nil, nil, nil, nil, nil, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequest(http.MethodGet, testBaseURL+"/healthz", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 
@@ -96,7 +96,7 @@ func authedRequest(method, path string, body []byte) *http.Request {
 	} else {
 		reader = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequest(method, testBaseURL+path, reader)
 	req.Header.Set("Authorization", "Bearer token")
 	return req
 }
@@ -185,7 +185,7 @@ func TestAlertsEndpointsRequireAuth(t *testing.T) {
 	srv := alertsServer(t)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil) // no Authorization header
+	req := httptest.NewRequest(http.MethodGet, testBaseURL+"/api/v1/alerts", nil) // no Authorization header
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
@@ -362,7 +362,7 @@ func TestPostTestAlertSurfacesPublishFailure(t *testing.T) {
 func TestTestAlertRequiresAuth(t *testing.T) {
 	srv := alertsServer(t, &fakePublisher{})
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/alerts/test", nil) // no Authorization header
+	req := httptest.NewRequest(http.MethodPost, testBaseURL+"/api/v1/alerts/test", nil) // no Authorization header
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 

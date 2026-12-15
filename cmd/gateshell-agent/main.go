@@ -75,9 +75,17 @@ UI, and network reachability is entirely up to you.`,
 	root.PersistentFlags().StringVar(&listenAddr, "listen-addr", "", "address to bind the API on (default \""+config.DefaultListenAddr+"\")")
 	root.PersistentFlags().StringVar(&dbPath, "db-path", "", "path to the sqlite database file (default \""+config.DefaultDBPath+"\")")
 	root.PersistentFlags().StringVar(&pollInterval, "poll-interval", "", "how often to collect metrics, e.g. \"15s\" (default 15s)")
-	root.PersistentFlags().StringVar(&pairingToken, "token", "", "pairing token the mobile app must present (required for `serve`)")
+	// --token / --push-relay-token are kept for compatibility, but a value
+	// on the command line is readable by every local user (ps,
+	// /proc/<pid>/cmdline) for the life of the process. Prefer the
+	// GATESHELL_AGENT_* environment variables (install.sh puts them in a
+	// root-owned EnvironmentFile) or the config file; serve warns if used.
+	root.PersistentFlags().StringVar(&pairingToken, "token", "",
+		"pairing token the mobile app must present (required for `serve`; DEPRECATED on the command line, "+
+			"which exposes it to other local users -- prefer GATESHELL_AGENT_PAIRING_TOKEN)")
 	root.PersistentFlags().StringVar(&pushRelayToken, "push-relay-token", "",
-		"secret enabling APNs alerts via the GateShell push relay, e.g. from `openssl rand -hex 32` (optional)")
+		"secret enabling APNs alerts via the GateShell push relay, e.g. from `openssl rand -hex 32` (optional; "+
+			"prefer GATESHELL_AGENT_PUSH_RELAY_TOKEN, as command-line values are visible to other local users)")
 	root.PersistentFlags().StringVar(&pushRelayURL, "push-relay-url", "",
 		"push relay base URL, must be https:// (default \""+pushrelay.DefaultBaseURL+"\")")
 	root.PersistentFlags().StringVar(&serverName, "server-name", "", "human-friendly name for this host (default: hostname)")
@@ -112,7 +120,8 @@ UI, and network reachability is entirely up to you.`,
 		return config.Load(flags)
 	}
 
-	root.AddCommand(newServeCmd(loadConfig))
+	secretsOnCommandLine := func() bool { return pairingToken != "" || pushRelayToken != "" }
+	root.AddCommand(newServeCmd(loadConfig, secretsOnCommandLine))
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newPairCmd())
 	root.AddCommand(newSecurityScanCmd())
@@ -211,7 +220,7 @@ func newMoshServerCmd() *cobra.Command {
 
 // newServeCmd wires config -> store -> collector -> alerts -> api and runs
 // until SIGINT/SIGTERM.
-func newServeCmd(loadConfig func() (config.Config, error)) *cobra.Command {
+func newServeCmd(loadConfig func() (config.Config, error), secretsOnCommandLine func() bool) *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
 		Short: "Start the metrics collector and API server",
@@ -228,6 +237,20 @@ func newServeCmd(loadConfig func() (config.Config, error)) *cobra.Command {
 			logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 			logger.Info("starting gateshell-agent",
 				"version", version, "listen_addr", cfg.ListenAddr, "server_name", cfg.ServerName)
+			if secretsOnCommandLine() {
+				logger.Warn("a token was passed on the command line (--token/--push-relay-token), where any " +
+					"local user can read it via ps; use GATESHELL_AGENT_PAIRING_TOKEN / " +
+					"GATESHELL_AGENT_PUSH_RELAY_TOKEN or the config file instead")
+			}
+			nonLoopback := !config.IsLoopbackListenAddr(cfg.ListenAddr)
+			if nonLoopback {
+				// Only reachable when allow_non_loopback is set (Validate
+				// refuses otherwise).
+				logger.Warn("SECURITY: listen_addr is not a loopback address (allow_non_loopback is set). "+
+					"The API is plain HTTP: the bearer token and all metrics cross the network in "+
+					"cleartext unless you front it with your own TLS proxy or VPN",
+					"listen_addr", cfg.ListenAddr)
+			}
 
 			st, err := newStore(cfg, logger)
 			if err != nil {
@@ -309,6 +332,11 @@ func newServeCmd(loadConfig func() (config.Config, error)) *cobra.Command {
 				st, cfg.PairingToken, cfg.ServerName, version, coll, persistInterval,
 				evaluator, persistRules, auditScanner, pushTokens, publisher, pushTester, logger,
 			)
+			if nonLoopback {
+				// Remote clients address a non-loopback bind by LAN name/IP,
+				// so the DNS-rebinding Host check would reject them.
+				apiServer.AllowAnyHost()
+			}
 
 			coll.AddSink(collector.SinkFunc(func(sample collector.Sample) {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -394,7 +422,7 @@ func newVersionCmd() *cobra.Command {
 }
 
 // newPairCmd generates a new pairing token for the operator to hand to the
-// config file / systemd environment / `--token` flag. It does not persist
+// config file / systemd environment (GATESHELL_AGENT_PAIRING_TOKEN). It does not persist
 // anything itself -- see internal/pair's package doc for the v1 design.
 func newPairCmd() *cobra.Command {
 	return &cobra.Command{

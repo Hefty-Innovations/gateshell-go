@@ -91,9 +91,52 @@ func (c *Client) Send(ctx context.Context, deviceToken, environment, title, body
 	return c.post(ctx, "/api/push/send", map[string]string{
 		"deviceToken": deviceToken,
 		"environment": NormalizeEnvironment(environment),
-		"title":       title,
-		"body":        body,
+		"title":       TruncateForRelay(title),
+		"body":        TruncateForRelay(body),
 	})
+}
+
+// MaxRelayFieldLength is the relay's per-field ceiling for title, body and
+// serverName (see website/src/app/api/push/*/route.ts). The relay rejects
+// an over-long field with 400 rather than trimming it, which would turn a
+// long server or rule name into "no alert at all"; trimming here keeps the
+// notification flowing.
+const MaxRelayFieldLength = 200
+
+// TruncateForRelay shortens s so the relay accepts it. The relay measures
+// length in JavaScript string units (UTF-16 code units), so that is what is
+// counted here; a cut never splits a character, and a trimmed value ends
+// with an ellipsis so it reads as shortened.
+func TruncateForRelay(s string) string {
+	if utf16Len(s) <= MaxRelayFieldLength {
+		return s
+	}
+	const ellipsis = "…" // one UTF-16 unit
+	limit := MaxRelayFieldLength - 1
+	units := 0
+	for i, r := range s {
+		n := 1
+		if r >= 0x10000 {
+			n = 2
+		}
+		if units+n > limit {
+			return s[:i] + ellipsis
+		}
+		units += n
+	}
+	return s
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 // SendMetrics delivers a silent, user-invisible push carrying one sample, so
@@ -104,7 +147,7 @@ func (c *Client) SendMetrics(ctx context.Context, deviceToken, environment strin
 	payload := map[string]any{
 		"deviceToken": deviceToken,
 		"environment": NormalizeEnvironment(environment),
-		"serverName":  m.ServerName,
+		"serverName":  TruncateForRelay(m.ServerName),
 		"cpuPercent":  m.CPUPercent,
 		"capturedAt":  m.CapturedAt.Unix(),
 	}

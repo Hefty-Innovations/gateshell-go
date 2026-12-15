@@ -23,14 +23,14 @@ func TestSecurityEndpointRequiresAuthAndForwardsRefresh(t *testing.T) {
 	scanner := &stubSecurityScanner{}
 	server := NewServer(store.NewMemoryStore(1), "secret", "test", "dev", nil, nil, nil, nil, scanner, nil, nil, nil, nil)
 
-	unauthorized := httptest.NewRequest(http.MethodGet, "/api/v1/security", nil)
+	unauthorized := httptest.NewRequest(http.MethodGet, testBaseURL+"/api/v1/security", nil)
 	w := httptest.NewRecorder()
 	server.ServeHTTP(w, unauthorized)
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthorized status=%d", w.Code)
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/security?refresh=1", nil)
+	request := httptest.NewRequest(http.MethodGet, testBaseURL+"/api/v1/security?refresh=1", nil)
 	request.Header.Set("Authorization", "Bearer secret")
 	w = httptest.NewRecorder()
 	server.ServeHTTP(w, request)

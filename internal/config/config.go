@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,6 +35,15 @@ type Config struct {
 	// entirely to the operator -- the agent does not attempt NAT traversal,
 	// UPnP, or tunneling of any kind.
 	ListenAddr string `json:"listen_addr" toml:"listen_addr"`
+
+	// AllowNonLoopback permits ListenAddr to name a non-loopback address.
+	// Off by default: the API is plain HTTP, so binding it anywhere but
+	// loopback sends the bearer token and every metric in cleartext and
+	// exposes the API to the network. The supported way to reach the agent
+	// remotely is an SSH tunnel (which is what the app does). Operators who
+	// put their own TLS-terminating proxy or VPN in front can opt in here;
+	// `serve` logs a prominent warning when they do.
+	AllowNonLoopback bool `json:"allow_non_loopback,omitempty" toml:"allow_non_loopback"`
 
 	// DBPath is the filesystem path to the embedded SQLite database file
 	// used for metric history. Ignored by the in-memory store build.
@@ -118,7 +128,8 @@ type FlagOverrides struct {
 // precedence: built-in defaults, an optional config file, environment
 // variables, then CLI flag overrides.
 //
-// Supported env vars: GATESHELL_AGENT_LISTEN_ADDR, GATESHELL_AGENT_DB_PATH,
+// Supported env vars: GATESHELL_AGENT_LISTEN_ADDR,
+// GATESHELL_AGENT_ALLOW_NON_LOOPBACK, GATESHELL_AGENT_DB_PATH,
 // GATESHELL_AGENT_POLL_INTERVAL, GATESHELL_AGENT_PAIRING_TOKEN,
 // GATESHELL_AGENT_PUSH_RELAY_TOKEN,
 // GATESHELL_AGENT_PUSH_RELAY_URL, GATESHELL_AGENT_SERVER_NAME.
@@ -238,15 +249,16 @@ func loadFile(path string) (Config, error) {
 	}
 
 	var raw struct {
-		ListenAddr     string               `json:"listen_addr"`
-		DBPath         string               `json:"db_path"`
-		PollInterval   string               `json:"poll_interval"`
-		PairingToken   string               `json:"pairing_token"`
-		PushRelayToken string               `json:"push_relay_token"`
-		PushRelayURL   string               `json:"push_relay_url"`
-		ServerName     string               `json:"server_name"`
-		Rules          []alerts.Rule        `json:"rules"`
-		ServiceRules   []alerts.ServiceRule `json:"service_rules"`
+		ListenAddr       string               `json:"listen_addr"`
+		AllowNonLoopback bool                 `json:"allow_non_loopback"`
+		DBPath           string               `json:"db_path"`
+		PollInterval     string               `json:"poll_interval"`
+		PairingToken     string               `json:"pairing_token"`
+		PushRelayToken   string               `json:"push_relay_token"`
+		PushRelayURL     string               `json:"push_relay_url"`
+		ServerName       string               `json:"server_name"`
+		Rules            []alerts.Rule        `json:"rules"`
+		ServiceRules     []alerts.ServiceRule `json:"service_rules"`
 	}
 
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
@@ -263,6 +275,7 @@ func loadFile(path string) (Config, error) {
 
 	var cfg Config
 	cfg.ListenAddr = raw.ListenAddr
+	cfg.AllowNonLoopback = raw.AllowNonLoopback
 	cfg.DBPath = raw.DBPath
 	cfg.PairingToken = raw.PairingToken
 	cfg.PushRelayToken = raw.PushRelayToken
@@ -284,6 +297,9 @@ func loadFile(path string) (Config, error) {
 func mergeNonZero(base, override Config) Config {
 	if override.ListenAddr != "" {
 		base.ListenAddr = override.ListenAddr
+	}
+	if override.AllowNonLoopback {
+		base.AllowNonLoopback = true
 	}
 	if override.DBPath != "" {
 		base.DBPath = override.DBPath
@@ -315,6 +331,11 @@ func mergeNonZero(base, override Config) Config {
 func applyEnv(cfg Config) Config {
 	if v := os.Getenv("GATESHELL_AGENT_LISTEN_ADDR"); v != "" {
 		cfg.ListenAddr = v
+	}
+	if v := os.Getenv("GATESHELL_AGENT_ALLOW_NON_LOOPBACK"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.AllowNonLoopback = b
+		}
 	}
 	if v := os.Getenv("GATESHELL_AGENT_DB_PATH"); v != "" {
 		cfg.DBPath = v
@@ -372,6 +393,12 @@ func (c Config) Validate() error {
 	if c.ListenAddr == "" {
 		return errors.New("config: listen address must not be empty")
 	}
+	if !c.AllowNonLoopback && !IsLoopbackListenAddr(c.ListenAddr) {
+		return fmt.Errorf("config: listen address %q is not a loopback address; the API is plain HTTP "+
+			"and must stay on 127.0.0.1/::1/localhost (reach it over an SSH tunnel). "+
+			"Set allow_non_loopback (or GATESHELL_AGENT_ALLOW_NON_LOOPBACK=true) only if you "+
+			"front it with your own TLS proxy or VPN", c.ListenAddr)
+	}
 	if c.PollInterval <= 0 {
 		return errors.New("config: poll interval must be positive")
 	}
@@ -379,6 +406,21 @@ func (c Config) Validate() error {
 		return errors.New("config: db path must not be empty")
 	}
 	return nil
+}
+
+// IsLoopbackListenAddr reports whether addr (host:port) binds only to a
+// loopback interface: an IP in 127.0.0.0/8 or ::1, or the name "localhost".
+// An empty host (":8443") binds every interface and is NOT loopback.
+func IsLoopbackListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // ParsePollIntervalFlag is a small helper for CLI wiring that needs to parse

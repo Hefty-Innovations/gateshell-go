@@ -24,11 +24,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Hefty-Innovations/gateshell-go/internal/alerts"
 	"github.com/Hefty-Innovations/gateshell-go/internal/collector"
@@ -40,6 +42,33 @@ import (
 // will accept, to stop the app from hammering the host. A value of 0 is
 // always allowed and pauses collection.
 const MinPollInterval = 5 * time.Second
+
+// Resource limits for the authenticated API. The bearer token keeps
+// strangers out, but a buggy or compromised client holding it should still
+// not be able to exhaust the host's memory, disk (config.json / the token
+// store are persisted on every change) or CPU.
+const (
+	// MaxRequestBodyBytes caps every JSON request body.
+	MaxRequestBodyBytes = 64 << 10
+	// MaxRules caps rules and service_rules (each) in PATCH /api/v1/alerts.
+	MaxRules = 100
+	// MaxRuleNameLength / MaxServiceNameLength bound the free-text parts of
+	// a rule. They end up inside push notification bodies, which the relay
+	// rejects outright above 200 characters, so an over-long name would
+	// otherwise silently suppress every alert that rule raises.
+	MaxRuleNameLength    = 64
+	MaxServiceNameLength = 128
+	// MaxPushTokenLength / MaxPushLabelLength bound POST /api/v1/push-token.
+	// 200 matches the relay's own device-token ceiling.
+	MaxPushTokenLength = 200
+	MaxPushLabelLength = 64
+	// MaxMetricsRange is the widest window GET /api/v1/metrics will query;
+	// a wider request is clamped to the most recent MaxMetricsRange ending
+	// at "to" rather than rejected, so existing clients keep working.
+	MaxMetricsRange = 31 * 24 * time.Hour
+	// MaxStreamSubscribers caps concurrent GET /api/v1/stream clients.
+	MaxStreamSubscribers = 16
+)
 
 // IntervalController lets the config API read and change the collector's
 // poll interval at runtime. *collector.Collector satisfies it.
@@ -124,6 +153,11 @@ type Server struct {
 	// pushTester delivers a test to one device; see PushTester.
 	pushTester PushTester
 
+	// allowAnyHost disables the loopback Host-header check (see
+	// ServeHTTP). Only set when the operator explicitly opted into a
+	// non-loopback listen address.
+	allowAnyHost bool
+
 	mux *http.ServeMux
 
 	broadcastMu sync.RWMutex
@@ -178,9 +212,46 @@ func NewServer(
 	return s
 }
 
+// AllowAnyHost turns off the loopback Host-header check. Call it only when
+// the agent is deliberately bound to a non-loopback address
+// (config.AllowNonLoopback), where clients legitimately address it by a
+// LAN name or IP.
+func (s *Server) AllowAnyHost() {
+	s.allowAnyHost = true
+}
+
 // ServeHTTP implements http.Handler.
+//
+// Every request -- including the unauthenticated /healthz -- must carry a
+// loopback Host header (127.0.0.0/8, [::1] or localhost, any port). The
+// agent only ever listens on loopback and the app reaches it through an SSH
+// tunnel as http://127.0.0.1:<port>, so a different Host means a browser on
+// this machine was DNS-rebound to us; refusing it stops a web page from
+// reading anything here.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAnyHost && !isLoopbackHost(r.Host) {
+		writeError(w, http.StatusForbidden, "invalid Host header")
+		return
+	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodyBytes)
+	}
 	s.mux.ServeHTTP(w, r)
+}
+
+// isLoopbackHost reports whether a Host header value (host or host:port)
+// names a loopback address.
+func isLoopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // BroadcastSample fans a newly-collected sample out to every connected
@@ -204,8 +275,9 @@ func (s *Server) BroadcastSample(sample collector.Sample) {
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	// /healthz is intentionally unauthenticated so external uptime
-	// monitors / load balancers can probe it without a token.
+	// /healthz is intentionally unauthenticated so local uptime monitors
+	// can probe it without a token. Like every route it still requires a
+	// loopback Host header (see ServeHTTP).
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 
 	mux.Handle("GET /api/v1/metrics", s.authed(http.HandlerFunc(s.handleMetrics)))
@@ -466,9 +538,15 @@ func validateRules(rules []alerts.Rule, serviceRules []alerts.ServiceRule) error
 		alerts.ComparatorGreaterThan: true, alerts.ComparatorLessThan: true,
 	}
 
+	if len(rules) > MaxRules || len(serviceRules) > MaxRules {
+		return fmt.Errorf("alerts: at most %d rules and %d service rules are allowed", MaxRules, MaxRules)
+	}
 	for _, rule := range rules {
 		if rule.Name == "" {
 			return errors.New("alerts: every rule needs a name")
+		}
+		if utf8.RuneCountInString(rule.Name) > MaxRuleNameLength {
+			return fmt.Errorf("alerts: rule names must be at most %d characters", MaxRuleNameLength)
 		}
 		if !validMetrics[rule.Metric] {
 			return fmt.Errorf("alerts: rule %q has unknown metric %q", rule.Name, rule.Metric)
@@ -484,8 +562,15 @@ func validateRules(rules []alerts.Rule, serviceRules []alerts.ServiceRule) error
 		if rule.Name == "" {
 			return errors.New("alerts: every service rule needs a name")
 		}
+		if utf8.RuneCountInString(rule.Name) > MaxRuleNameLength {
+			return fmt.Errorf("alerts: rule names must be at most %d characters", MaxRuleNameLength)
+		}
 		if rule.ServiceName == "" {
 			return fmt.Errorf("alerts: service rule %q needs a service_name to watch", rule.Name)
+		}
+		if utf8.RuneCountInString(rule.ServiceName) > MaxServiceNameLength {
+			return fmt.Errorf("alerts: service rule %q has a service_name longer than %d characters",
+				rule.Name, MaxServiceNameLength)
 		}
 	}
 	return nil
@@ -547,6 +632,11 @@ func (s *Server) handlePostPushToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "token is required")
 		return
 	}
+	if len(payload.Token) > MaxPushTokenLength {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("token must be at most %d characters", MaxPushTokenLength))
+		return
+	}
+	payload.Label = truncateRunes(payload.Label, MaxPushLabelLength)
 	if err := s.pushTokens.Set(payload.Token, payload.Environment, payload.Label); err != nil {
 		s.logger.Error("registering push token failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to register push token")
@@ -615,6 +705,11 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	ch := make(chan collector.Sample, 8)
 	s.broadcastMu.Lock()
+	if len(s.subscribers) >= MaxStreamSubscribers {
+		s.broadcastMu.Unlock()
+		writeError(w, http.StatusServiceUnavailable, "too many concurrent stream clients")
+		return
+	}
 	s.subscribers[ch] = struct{}{}
 	s.broadcastMu.Unlock()
 
@@ -677,7 +772,22 @@ func parseRange(r *http.Request) (from, to time.Time, err error) {
 	if from.After(to) {
 		return time.Time{}, time.Time{}, fmt.Errorf("'from' must not be after 'to'")
 	}
+	// Clamp rather than reject: from=0 used to mean "everything", and the
+	// most recent window is what any such caller actually wants to render.
+	if to.Sub(from) > MaxMetricsRange {
+		from = to.Add(-MaxMetricsRange)
+	}
 	return from, to, nil
+}
+
+// truncateRunes shortens s to at most n runes without splitting a UTF-8
+// sequence.
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:n])
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
@@ -695,11 +805,22 @@ func writeError(w http.ResponseWriter, status int, message string) {
 // ListenAndServe is a convenience wrapper for cmd/gateshell-agent; callers
 // needing graceful shutdown should build an *http.Server directly with
 // this Server as its Handler instead.
+//
+// Timeouts: ReadTimeout bounds reading headers+body (bodies are tiny, see
+// MaxRequestBodyBytes) and IdleTimeout reaps idle keep-alive connections.
+// There is deliberately NO WriteTimeout: GET /api/v1/stream is a long-lived
+// SSE response, and a server-wide write deadline would cut every stream off
+// after that long. Slow-reader protection for the stream comes from the
+// per-subscriber buffered channel (samples are dropped, never blocked on)
+// and MaxStreamSubscribers.
 func ListenAndServe(ctx context.Context, addr string, handler http.Handler) error {
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    32 << 10,
 	}
 
 	errCh := make(chan error, 1)

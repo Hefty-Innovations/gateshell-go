@@ -150,6 +150,9 @@ func (ts *TokenStore) Count() int {
 	return len(ts.registrations)
 }
 
+// MaxRegistrations caps how many devices one agent pushes to; see Set.
+const MaxRegistrations = 10
+
 // Set adds a device, or updates its environment if it is already known.
 // Re-registering the same device (the app does this whenever a token
 // arrives) must not create a duplicate.
@@ -172,6 +175,14 @@ func (ts *TokenStore) Set(token, environment, label string) error {
 		}
 	}
 	if !replaced {
+		// Bounded: every registration costs a relay call on every alert.
+		// Dead tokens are only pruned when APNs reports them gone, so a
+		// device reinstalled many times could otherwise accumulate stale
+		// entries forever. Evicting the oldest keeps re-registration always
+		// possible (a hard reject would lock the user out).
+		if len(ts.registrations) >= MaxRegistrations {
+			ts.registrations = append([]Registration(nil), ts.registrations[len(ts.registrations)-MaxRegistrations+1:]...)
+		}
 		ts.registrations = append(ts.registrations, Registration{Token: token, Environment: environment, Label: label})
 	}
 	snapshot := make([]Registration, len(ts.registrations))

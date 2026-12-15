@@ -1,6 +1,7 @@
 package pushrelay
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -106,5 +107,26 @@ func TestTokenStore_NormalizesUnrecognizedEnvironment(t *testing.T) {
 	_ = ts.Set("d", "staging", "")
 	if all := ts.All(); all[0].Environment != EnvironmentProduction {
 		t.Errorf("expected production fallback, got %q", all[0].Environment)
+	}
+}
+
+func TestSetEvictsOldestBeyondMaxRegistrations(t *testing.T) {
+	ts, err := NewTokenStore(filepath.Join(t.TempDir(), "tokens.json"))
+	if err != nil {
+		t.Fatalf("NewTokenStore: %v", err)
+	}
+	for i := 0; i < MaxRegistrations+3; i++ {
+		if err := ts.Set(fmt.Sprintf("token-%02d", i), "", ""); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+	}
+	if ts.Count() != MaxRegistrations {
+		t.Fatalf("expected %d registrations, got %d", MaxRegistrations, ts.Count())
+	}
+	if _, ok := ts.Find("token-00"); ok {
+		t.Error("expected the oldest registration to be evicted")
+	}
+	if _, ok := ts.Find(fmt.Sprintf("token-%02d", MaxRegistrations+2)); !ok {
+		t.Error("expected the newest registration to be kept")
 	}
 }

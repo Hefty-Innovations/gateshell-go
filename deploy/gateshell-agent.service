@@ -4,35 +4,71 @@ Documentation=https://gateshell.com/agent
 After=network-online.target
 Wants=network-online.target
 
+# NOTE: install.sh embeds a copy of this unit (so curl|sh installs never
+# fetch an unverified unit file); cmd/gateshell-agent's deploy sync test
+# fails if the two drift apart. Edit both together.
+
 [Service]
 Type=simple
 User=gateshell-agent
 Group=gateshell-agent
 
 # EnvironmentFile carries the pairing token and any other secrets so they
-# never appear in `systemctl status` / `ps` output. install.sh writes this
-# for you; see internal/config for the full list of GATESHELL_AGENT_* vars.
+# never appear in `systemctl status` / `ps` output. install.sh writes it
+# root:gateshell-agent mode 0640 inside the root-owned /etc/gateshell-agent,
+# so the service can read its credentials but never rewrite them.
 EnvironmentFile=/etc/gateshell-agent/gateshell-agent.env
 
-ExecStart=/usr/local/bin/gateshell-agent serve --config /etc/gateshell-agent/config.json
+# config.json lives in the service's own state directory rather than /etc:
+# PATCH /api/v1/config and /api/v1/alerts persist to it via an atomic
+# temp-file+rename write (see config.SavePollInterval), which needs write
+# access to the containing directory. Keeping it here lets /etc stay
+# read-only to the service.
+ExecStart=/usr/local/bin/gateshell-agent serve --config /var/lib/gateshell-agent/config.json
 Restart=on-failure
 RestartSec=5s
 
-# Basic hardening. Loosen ProtectSystem/ReadWritePaths if DBPath lives
-# outside /var/lib/gateshell-agent.
+# Hardening. Loosen ProtectSystem/ReadWritePaths if DBPath lives outside
+# /var/lib/gateshell-agent.
 #
-# /etc/gateshell-agent is listed too: PATCH /api/v1/config persists a
-# changed poll interval to config.json via an atomic temp-file+rename
-# write (see config.SavePollInterval), which needs write access to this
-# directory. Without it, ProtectSystem=strict silently blocks that write
-# regardless of the file's Unix permissions/ownership, and every interval
-# change from the app applies at runtime but reports "could not be
-# persisted" on every single install.
+# What the service legitimately needs: read /proc and /sys, statfs(),
+# exec read-only status tools (systemctl, docker, crontab, pm2, apt-get -s,
+# dnf, ss, sshd -T, ufw, firewall-cmd, nft), talk to systemd/D-Bus and the
+# Docker socket (AF_UNIX), list sockets/firewall rules (AF_NETLINK, used by
+# ss/nft and Go's interface listing) and reach the push relay (AF_INET/6).
+# Nothing below takes any of that away.
+#
+# Mosh is unaffected: `gateshell-agent mosh-server` is never spawned by this
+# service -- the app launches it over SSH as the logged-in user, outside
+# this unit, so the user's shell does not inherit any of these restrictions.
+#
+# MemoryDenyWriteExecute is deliberately NOT set: it would be inherited by
+# the status tools this service execs, and `pm2 jlist` runs Node.js, whose
+# V8 JIT needs writable+executable mappings (the Go binary itself would be
+# fine). Re-evaluate if the pm2 collector is ever dropped.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/gateshell-agent /etc/gateshell-agent
+ReadWritePaths=/var/lib/gateshell-agent
+UMask=0077
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

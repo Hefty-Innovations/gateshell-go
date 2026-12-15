@@ -406,24 +406,41 @@ func publicPorts(output string) []int {
 	return ports
 }
 
+// MinRefreshInterval is how soon after the last scan an explicit refresh
+// (GET /api/v1/security?refresh=1) is allowed to re-run the scan. Each scan
+// shells out to apt-get/dnf, sshd -T, ss, firewall tools etc., so without a
+// floor an authenticated client looping on refresh=1 could keep the host
+// busy; inside the window the cached report is returned instead.
+const MinRefreshInterval = 30 * time.Second
+
 // CachedScanner keeps expensive package/firewall checks off the request path
-// for repeated app refreshes while still allowing an explicit refresh.
+// for repeated app refreshes while still allowing an explicit refresh
+// (rate-limited to one per minRefresh).
 type CachedScanner struct {
-	scanner Scanner
-	ttl     time.Duration
-	mu      sync.Mutex
-	report  Report
+	scanner    Scanner
+	ttl        time.Duration
+	minRefresh time.Duration
+	mu         sync.Mutex
+	report     Report
+	lastScan   time.Time
 }
 
 func NewCachedScanner(scanner Scanner, ttl time.Duration) *CachedScanner {
-	return &CachedScanner{scanner: scanner, ttl: ttl}
+	return &CachedScanner{scanner: scanner, ttl: ttl, minRefresh: MinRefreshInterval}
 }
 func (s *CachedScanner) Scan(refresh bool) Report {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !refresh && !s.report.GeneratedAt.IsZero() && time.Since(s.report.GeneratedAt) < s.ttl {
-		return s.report
+	if !s.lastScan.IsZero() {
+		age := time.Since(s.lastScan)
+		if !refresh && age < s.ttl {
+			return s.report
+		}
+		if refresh && age < s.minRefresh {
+			return s.report
+		}
 	}
 	s.report = s.scanner.Scan()
+	s.lastScan = time.Now()
 	return s.report
 }

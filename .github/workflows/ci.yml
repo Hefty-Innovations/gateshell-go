@@ -9,10 +9,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      # Third-party actions are pinned to commit SHAs (tag in the comment).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: "1.26"
+          # Latest 1.26 patch release, not whatever 1.26.x the runner image
+          # has cached: stdlib security fixes (net/http, crypto/tls, ...)
+          # ship in point releases and are compiled into every binary.
+          go-version: "1.26.x"
+          check-latest: true
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - name: build (default)
@@ -25,3 +30,7 @@ jobs:
         run: go vet -tags sqlite ./...
       - name: test
         run: go test -tags sqlite ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: govulncheck (sqlite)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags sqlite ./...

@@ -134,6 +134,7 @@ func (s *countingScanner) Scan() Report {
 func TestCachedScannerReusesReportUntilRefresh(t *testing.T) {
 	inner := &countingScanner{now: time.Now()}
 	cached := NewCachedScanner(inner, time.Hour)
+	cached.minRefresh = 0
 	first := cached.Scan(false)
 	second := cached.Scan(false)
 	if inner.calls != 1 || first.GeneratedAt != second.GeneratedAt {
@@ -142,5 +143,16 @@ func TestCachedScannerReusesReportUntilRefresh(t *testing.T) {
 	cached.Scan(true)
 	if inner.calls != 2 {
 		t.Fatalf("refresh did not rescan: calls=%d", inner.calls)
+	}
+}
+
+func TestCachedScannerThrottlesBackToBackRefreshes(t *testing.T) {
+	inner := &countingScanner{now: time.Now()}
+	cached := NewCachedScanner(inner, time.Hour)
+	cached.Scan(true)
+	cached.Scan(true)
+	cached.Scan(true)
+	if inner.calls != 1 {
+		t.Fatalf("refresh=1 inside MinRefreshInterval must reuse the cached report: calls=%d", inner.calls)
 	}
 }

@@ -44,13 +44,26 @@ archives:
     name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
 
 checksum:
+  # install.sh downloads this file and refuses to install a binary whose
+  # SHA-256 is not listed here -- keep the name and the raw-binary asset
+  # naming above in sync with install.sh.
   name_template: "checksums.txt"
+  extra_files:
+    - glob: deploy/gateshell-agent.service
+
+# checksums.txt is signed keyless with cosign (GitHub OIDC identity of
+# .github/workflows/release.yml); install.sh verifies the bundle whenever
+# cosign is available on the server.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "--yes", "${artifact}"]
 
 release:
-  # install.sh falls back to fetching the systemd unit from the same
-  # release channel as the binary (for curl|sh one-liner installs where
-  # deploy/ isn't present locally) -- publish it alongside the binaries so
-  # that fetch actually resolves instead of 404ing.
+  # Published for operators installing by hand. install.sh no longer
+  # fetches it: it embeds its own copy of the unit (see the sync test in
+  # cmd/gateshell-agent) so nothing unverified is ever installed.
   extra_files:
     - glob: deploy/gateshell-agent.service
 

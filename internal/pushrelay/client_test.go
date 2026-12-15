@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestNewClient_RejectsNonHTTPS(t *testing.T) {
@@ -109,5 +110,23 @@ func TestClient_AuthFailure_DoesNotLeakResponseBody(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "internal detail") {
 		t.Fatalf("error leaked response body: %v", err)
+	}
+}
+
+func TestTruncateForRelay(t *testing.T) {
+	short := "web-1: service \"nginx\" is DOWN"
+	if got := TruncateForRelay(short); got != short {
+		t.Errorf("short strings must pass through unchanged, got %q", got)
+	}
+	long := strings.Repeat("a", 500)
+	got := TruncateForRelay(long)
+	if utf16Len(got) != MaxRelayFieldLength || !strings.HasSuffix(got, "…") {
+		t.Errorf("expected %d UTF-16 units ending in an ellipsis, got %d: %q", MaxRelayFieldLength, utf16Len(got), got)
+	}
+	// Astral-plane characters count as two units and must not be split.
+	emoji := strings.Repeat("😀", 150)
+	got = TruncateForRelay(emoji)
+	if utf16Len(got) > MaxRelayFieldLength || !utf8.ValidString(got) {
+		t.Errorf("emoji truncation produced %d units / invalid UTF-8", utf16Len(got))
 	}
 }

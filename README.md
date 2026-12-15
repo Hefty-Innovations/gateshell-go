@@ -4,7 +4,12 @@ An **optional**, self-hosted binary that runs *on* your own server. It has no
 web UI and does not phone home anywhere except the delivery paths you
 explicitly configure (the GateShell push relay, for Apple Push — see Alerts
 below). It binds **`127.0.0.1` only** — it is *not* reachable from the
-network, so there is no exposed port for anyone to hit. The GateShell app
+network, so there is no exposed port for anyone to hit. This is enforced:
+the agent refuses a non-loopback `listen_addr` unless you explicitly set
+`allow_non_loopback: true` (only do that behind your own TLS proxy or VPN —
+the API itself is plain HTTP), and it rejects any request whose `Host`
+header is not loopback, so a browser on the same machine can't be
+DNS-rebound onto it. The GateShell app
 reaches it over the SSH connection it already has to your server (an
 SSH-tunnelled, encrypted, host-key-verified channel), so access requires your
 server's SSH credentials — only your app can read the data. The bearer token is
@@ -179,7 +184,7 @@ Two properties worth calling out:
   receive from the same agent.
 
 - **GateShell push relay**: set `push_relay_token` in the config file (or
-  `--push-relay-token` / `GATESHELL_AGENT_PUSH_RELAY_TOKEN`) to a
+  `GATESHELL_AGENT_PUSH_RELAY_TOKEN`) to a
   high-entropy secret you generate yourself (e.g. `openssl rand -hex 32`).
   This agent never holds an Apple APNs credential — it only ever POSTs to
   the relay (`gateshell.com` by default; override with `--push-relay-url`
@@ -193,7 +198,7 @@ Two properties worth calling out:
   `push_relay_token` configured, `GET /api/v1/push-token` reports `503`,
   and no alerts can be delivered. Installs driven by the
   GateShell app get this automatically — `install-agent.sh` accepts
-  `--push-relay-token` and the app generates a fresh one per install. The
+  `--push-relay-token-file` and the app generates a fresh one per install. The
   relay never verifies the value against anything (it is stateless by
   design); it only keys the relay's rate limiter per install, so any
   high-entropy string works.
@@ -241,7 +246,10 @@ Generate a pairing token, then run the server:
 ./bin/gateshell-agent pair
 # -> prints a token; paste it into the mobile app's pairing screen
 
-./bin/gateshell-agent serve --token <TOKEN> --listen-addr 127.0.0.1:8443
+# Pass the token via the environment (or the config file), not --token:
+# command-line arguments are visible to every local user through `ps`.
+# (--token still works for compatibility, but serve logs a warning.)
+GATESHELL_AGENT_PAIRING_TOKEN=<TOKEN> ./bin/gateshell-agent serve --listen-addr 127.0.0.1:8443
 
 # Run the same read-only assessment locally without starting the API:
 ./bin/gateshell-agent security-scan
@@ -272,14 +280,25 @@ persisted separately, next to the database file (see `internal/pushrelay`).
 ## Installing on a server
 
 ```sh
-curl -fsSL https://gateshell.com/dl/install-agent.sh | sh -s -- --token <PAIRING_TOKEN>
+umask 077
+printf '%s\n' '<PAIRING_TOKEN>' > ~/.gateshell-token   # never put tokens in argv
+curl -fsSLo install-agent.sh https://gateshell.com/dl/install-agent.sh
+sudo sh install-agent.sh --token-file ~/.gateshell-token
+rm -f ~/.gateshell-token install-agent.sh
 ```
 
-`install.sh` detects OS/arch, downloads the matching release binary,
-installs a systemd unit (`deploy/gateshell-agent.service`), writes a config
-file and a secrets env file (both owned by the service user, and the unit's
-`ReadWritePaths` includes the config directory — both needed for app-driven
-config changes to actually persist), then enables and starts the service.
+`install.sh` detects OS/arch, downloads the matching release binary and the
+release's `checksums.txt` and refuses to install unless the binary's SHA-256
+matches, installs the systemd unit embedded in the script (identical to
+`deploy/gateshell-agent.service`, enforced by a test), writes the config file
+to `/var/lib/gateshell-agent/config.json` (owned by the service user, so
+app-driven config changes persist) and the secrets env file to
+`/etc/gateshell-agent/gateshell-agent.env` (`root:gateshell-agent`, mode
+`0640`, in a root-owned directory — the service can read its credentials but
+not rewrite them), then enables and starts the service. Tokens are read from
+`--token-file` / `--push-relay-token-file` (or the `GATESHELL_AGENT_*`
+environment variables); the old `--token` flags still work but warn, since
+argv is world-readable. Release binaries are checksummed but not yet signed.
 It's idempotent — safe to re-run to upgrade or rotate the token. It targets
 systemd-based Linux, which is the agent's primary deployment target; macOS
 is supported for local development only (build from source and run the
