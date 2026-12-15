@@ -47,3 +47,5 @@ tool (
 	golang.org/x/mobile/cmd/gobind
 	golang.org/x/mobile/cmd/gomobile
 )
+
+replace github.com/unixshells/mosh-go => ./third_party/mosh-go
