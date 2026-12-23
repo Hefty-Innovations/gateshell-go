@@ -26,7 +26,7 @@ func (CronServiceChecker) Check() ([]ServiceStatus, error) {
 		return nil, nil
 	}
 
-	out, err := exec.Command("crontab", "-l").Output()
+	out, err := commandOutput("crontab", "-l")
 	if err != nil {
 		return nil, nil // e.g. "no crontab for user": not detected, not an error
 	}

@@ -24,8 +24,8 @@ func (SystemdServiceChecker) Check() ([]ServiceStatus, error) {
 		return nil, nil // not a systemd host: not detected, not an error
 	}
 
-	out, err := exec.Command("systemctl", "list-units",
-		"--type=service", "--all", "--no-legend", "--no-pager", "--plain").Output()
+	out, err := commandOutput("systemctl", "list-units",
+		"--type=service", "--all", "--no-legend", "--no-pager", "--plain")
 	if err != nil {
 		return nil, nil
 	}

@@ -316,3 +316,17 @@ cover CPU/memory/disk/load-average thresholds and service up/down — no
 other metric types yet. See `TODO` comments throughout `internal/` for
 specific smaller next steps (e.g. a macOS-native fallback for load
 average/uptime, useful for local dev only).
+
+## Alerts when a cron job fails
+
+Wrap the command in the crontab. It runs as before, with the same output and exit
+status, and records how it ended:
+
+```
+0 3 * * * gateshell-agent run-job --name backup -- /usr/local/bin/backup.sh
+```
+
+Every failed run sends an alert (no rule to set up), and the job appears as the
+service `job:backup`. Any local user can report a result, so treat these as notifications, not
+as an audit record.
+

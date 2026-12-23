@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -186,6 +187,7 @@ type Evaluator struct {
 	serviceRules  []ServiceRule
 	ruleStates    map[string]*ruleState
 	serviceStates map[string]*serviceState // by service name
+	jobFailures   map[string]string        // job name to the failed run last alerted
 
 	publisher Publisher
 	logger    *slog.Logger
@@ -199,6 +201,7 @@ func NewEvaluator(pub Publisher, logger *slog.Logger) *Evaluator {
 	return &Evaluator{
 		ruleStates:    make(map[string]*ruleState),
 		serviceStates: make(map[string]*serviceState),
+		jobFailures:   make(map[string]string),
 		publisher:     pub,
 		logger:        logger,
 	}
@@ -235,7 +238,29 @@ func (e *Evaluator) evaluate(ctx context.Context, sample collector.Sample) {
 		e.evaluateRule(ctx, rule, sample)
 	}
 	for _, rule := range serviceRules {
-		e.evaluateServiceRule(ctx, rule, sample)
+		// Jobs alert on their own; a rule on one would only repeat that.
+		if !strings.HasPrefix(rule.ServiceName, collector.JobNamePrefix) {
+			e.evaluateServiceRule(ctx, rule, sample)
+		}
+	}
+	e.evaluateJobs(ctx, sample)
+}
+
+// evaluateJobs alerts once for every failed run of a reported job. Wrapping a
+// job in `run-job` is the opt-in, so no rule is needed. A run is identified by
+// its detail, which carries the finish time.
+func (e *Evaluator) evaluateJobs(ctx context.Context, sample collector.Sample) {
+	for _, job := range sample.Services {
+		if job.Running || !strings.HasPrefix(job.Name, collector.JobNamePrefix) {
+			continue
+		}
+		e.mu.Lock()
+		seen := e.jobFailures[job.Name] == job.Detail
+		e.jobFailures[job.Name] = job.Detail
+		e.mu.Unlock()
+		if !seen {
+			e.publish(ctx, fmt.Sprintf("Cron job %q FAILED (%s)", strings.TrimPrefix(job.Name, collector.JobNamePrefix), job.Detail))
+		}
 	}
 }
 

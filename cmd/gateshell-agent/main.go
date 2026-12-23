@@ -126,6 +126,7 @@ UI, and network reachability is entirely up to you.`,
 	root.AddCommand(newPairCmd())
 	root.AddCommand(newSecurityScanCmd())
 	root.AddCommand(newMoshServerCmd())
+	root.AddCommand(newRunJobCmd())
 
 	return root
 }

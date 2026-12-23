@@ -24,8 +24,8 @@ func (DockerServiceChecker) Check() ([]ServiceStatus, error) {
 		return nil, nil // docker not installed: not detected, not an error
 	}
 
-	out, err := exec.Command("docker", "ps", "-a", "--format",
-		"{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\t{{.ID}}").Output()
+	out, err := commandOutput("docker", "ps", "-a", "--format",
+		"{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\t{{.ID}}")
 	if err != nil {
 		return nil, nil // daemon unreachable / permission denied: not detected
 	}

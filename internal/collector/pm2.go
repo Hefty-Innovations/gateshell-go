@@ -23,7 +23,7 @@ func (PM2ServiceChecker) Check() ([]ServiceStatus, error) {
 		return nil, nil // pm2 not installed: not detected, not an error
 	}
 
-	out, err := exec.Command("pm2", "jlist").Output()
+	out, err := commandOutput("pm2", "jlist")
 	if err != nil {
 		return nil, nil
 	}

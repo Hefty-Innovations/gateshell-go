@@ -372,7 +372,8 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load services")
 		return
 	}
-	writeJSON(w, http.StatusOK, sample.Services)
+	// A nil slice encodes as null, which clients can't read as a list.
+	writeJSON(w, http.StatusOK, append([]collector.ServiceStatus{}, sample.Services...))
 }
 
 func (s *Server) handleLatest(w http.ResponseWriter, r *http.Request) {

@@ -194,6 +194,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
 
 	if [ -d "$DATA_DIR" ]; then
 		rm -rf "$DATA_DIR"
+		rm -rf /var/spool/gateshell-agent
 		echo "==> Removed ${DATA_DIR}"
 	fi
 
@@ -358,6 +359,10 @@ chown root:"$SERVICE_USER" "$CONFIG_DIR"
 chmod 750 "$CONFIG_DIR"
 chown "$SERVICE_USER":"$SERVICE_USER" "$DATA_DIR"
 chmod 700 "$DATA_DIR"
+# Drop-box for `gateshell-agent run-job`: any user's cron job may add its
+# result, only the agent may list them.
+install -d -m 755 /var/spool/gateshell-agent
+install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 1733 /var/spool/gateshell-agent/jobs
 # Earlier installers kept a service-writable config.json in CONFIG_DIR.
 rm -f "${CONFIG_DIR}/config.json" "${CONFIG_DIR}/config.json.tmp"
 

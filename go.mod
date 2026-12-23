@@ -3,6 +3,7 @@ module github.com/Hefty-Innovations/gateshell-go
 go 1.26.0
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/spf13/cobra v1.10.2
 	github.com/unixshells/mosh-go v0.5.3-0.20260405220648-8dca5c67ec8e
 	golang.org/x/sys v0.47.0

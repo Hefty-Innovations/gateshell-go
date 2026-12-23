@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/Hefty-Innovations/gateshell-go/internal/jobs"
 )
 
 // Collector ticks every poll interval, gathers a Sample, and hands it to
@@ -75,6 +77,7 @@ func New(interval time.Duration, logger *slog.Logger) *Collector {
 			SystemdServiceChecker{},
 			PM2ServiceChecker{},
 			CronServiceChecker{},
+			JobReportChecker{Dir: jobs.DefaultDir},
 		},
 	}
 }

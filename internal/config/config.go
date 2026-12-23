@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/Hefty-Innovations/gateshell-go/internal/alerts"
 )
 
@@ -236,12 +237,9 @@ func saveConfigFields(path string, fields map[string]any) error {
 	return nil
 }
 
-// loadFile reads a JSON or TOML config file based on its extension.
-//
-// TODO: wire in a TOML decoder (e.g. github.com/BurntSushi/toml) once a
-// dependency budget is agreed for the release build. JSON is fully
-// supported today; ".toml" currently returns an error so callers get a
-// clear signal instead of silently ignoring the file.
+// loadFile reads a JSON or TOML config file based on its extension. TOML covers
+// the scalar settings; alert rules are JSON only, and settings changed from the
+// app can only be saved back to a JSON file.
 func loadFile(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -249,16 +247,16 @@ func loadFile(path string) (Config, error) {
 	}
 
 	var raw struct {
-		ListenAddr       string               `json:"listen_addr"`
-		AllowNonLoopback bool                 `json:"allow_non_loopback"`
-		DBPath           string               `json:"db_path"`
-		PollInterval     string               `json:"poll_interval"`
-		PairingToken     string               `json:"pairing_token"`
-		PushRelayToken   string               `json:"push_relay_token"`
-		PushRelayURL     string               `json:"push_relay_url"`
-		ServerName       string               `json:"server_name"`
-		Rules            []alerts.Rule        `json:"rules"`
-		ServiceRules     []alerts.ServiceRule `json:"service_rules"`
+		ListenAddr       string               `json:"listen_addr" toml:"listen_addr"`
+		AllowNonLoopback bool                 `json:"allow_non_loopback" toml:"allow_non_loopback"`
+		DBPath           string               `json:"db_path" toml:"db_path"`
+		PollInterval     string               `json:"poll_interval" toml:"poll_interval"`
+		PairingToken     string               `json:"pairing_token" toml:"pairing_token"`
+		PushRelayToken   string               `json:"push_relay_token" toml:"push_relay_token"`
+		PushRelayURL     string               `json:"push_relay_url" toml:"push_relay_url"`
+		ServerName       string               `json:"server_name" toml:"server_name"`
+		Rules            []alerts.Rule        `json:"rules" toml:"-"`
+		ServiceRules     []alerts.ServiceRule `json:"service_rules" toml:"-"`
 	}
 
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
@@ -267,8 +265,13 @@ func loadFile(path string) (Config, error) {
 			return Config{}, fmt.Errorf("parsing JSON: %w", err)
 		}
 	case ".toml":
-		// TODO(toml): decode TOML here. See doc comment above.
-		return Config{}, errors.New("TOML config files are not yet supported; use JSON")
+		meta, err := toml.Decode(string(data), &raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("parsing TOML: %w", err)
+		}
+		if unknown := meta.Undecoded(); len(unknown) > 0 {
+			return Config{}, fmt.Errorf("parsing TOML: unsupported key %q", unknown[0].String())
+		}
 	default:
 		return Config{}, fmt.Errorf("unrecognized config file extension %q", ext)
 	}
