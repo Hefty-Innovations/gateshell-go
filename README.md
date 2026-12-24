@@ -282,7 +282,7 @@ persisted separately, next to the database file (see `internal/pushrelay`).
 ```sh
 umask 077
 printf '%s\n' '<PAIRING_TOKEN>' > ~/.gateshell-token   # never put tokens in argv
-curl -fsSLo install-agent.sh https://gateshell.com/dl/install-agent.sh
+curl -fsSLo install-agent.sh https://gateshell.com/dl/v2/install-agent.sh
 sudo sh install-agent.sh --token-file ~/.gateshell-token
 rm -f ~/.gateshell-token install-agent.sh
 ```

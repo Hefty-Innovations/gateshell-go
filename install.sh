@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # install-agent.sh — installer for gateshell-agent.
-# (Served as https://gateshell.com/dl/install-agent.sh; go/install.sh in the
+# (Served as https://gateshell.com/dl/v2/install-agent.sh; go/install.sh in the
 # gateshell-go repo is the same file.)
 #
 # Install (secrets are read from files, never from the command line -- argv
@@ -8,13 +8,13 @@
 #
 #   umask 077
 #   printf '%s\n' '<PAIRING_TOKEN>' > ~/.gateshell-token
-#   curl -fsSLo install-agent.sh https://gateshell.com/dl/install-agent.sh
+#   curl -fsSLo install-agent.sh https://gateshell.com/dl/v2/install-agent.sh
 #   sudo sh install-agent.sh --token-file ~/.gateshell-token
 #   rm -f ~/.gateshell-token install-agent.sh
 #
 # Uninstall:
 #
-#   curl -fsSL https://gateshell.com/dl/install-agent.sh | sudo sh -s -- --uninstall
+#   curl -fsSL https://gateshell.com/dl/v2/install-agent.sh | sudo sh -s -- --uninstall
 #
 # Options:
 #   --token-file PATH             pairing token (first line of PATH)
